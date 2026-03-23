@@ -1,0 +1,106 @@
+groups:
+  # Platform Availability SLO: 99.9% uptime
+  - name: platform.availability.slo
+    interval: 30s
+    rules:
+      - alert: AvailabilitySLOBurnRateFast
+        expr: |
+          (
+            sum(rate(http_requests_total{job="platform-api", code=~"5.."}[1h]))
+            /
+            sum(rate(http_requests_total{job="platform-api"}[1h]))
+          ) > 14.4 * (1 - 0.999)
+        for: 2m
+        labels:
+          severity: critical
+          slo: availability
+          window: 1h
+        annotations:
+          summary: "Platform availability SLO burning fast (1h window)"
+          description: "Error rate {{ $value | humanizePercentage }} exceeds 14.4x burn rate for 99.9% SLO"
+          runbook: "https://runbooks.example.com/platform/availability-slo"
+
+      - alert: AvailabilitySLOBurnRateSlow
+        expr: |
+          (
+            sum(rate(http_requests_total{job="platform-api", code=~"5.."}[6h]))
+            /
+            sum(rate(http_requests_total{job="platform-api"}[6h]))
+          ) > 6 * (1 - 0.999)
+        for: 15m
+        labels:
+          severity: warning
+          slo: availability
+          window: 6h
+        annotations:
+          summary: "Platform availability SLO burning slow (6h window)"
+          description: "Error rate {{ $value | humanizePercentage }} exceeds 6x burn rate"
+
+  # Platform Latency SLO: p99 < 500ms
+  - name: platform.latency.slo
+    interval: 30s
+    rules:
+      - alert: LatencySLOBurnRateFast
+        expr: |
+          (
+            1 - (
+              sum(rate(http_request_duration_seconds_bucket{job="platform-api", le="0.5"}[1h]))
+              /
+              sum(rate(http_request_duration_seconds_count{job="platform-api"}[1h]))
+            )
+          ) > 14.4 * (1 - 0.99)
+        for: 2m
+        labels:
+          severity: critical
+          slo: latency
+        annotations:
+          summary: "Platform latency SLO burning (p99 > 500ms)"
+          description: "{{ $value | humanizePercentage }} of requests exceed 500ms (14.4x burn rate)"
+
+  # GKE Node Health
+  - name: gke.node.health
+    rules:
+      - alert: GKENodeNotReady
+        expr: kube_node_status_condition{condition="Ready", status="true"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "GKE node {{ $labels.node }} not Ready"
+          description: "Node {{ $labels.node }} has been NotReady for > 5 minutes"
+
+      - alert: GKENodeDiskPressure
+        expr: kube_node_status_condition{condition="DiskPressure", status="true"} == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GKE node {{ $labels.node }} disk pressure"
+
+      - alert: GKENodeMemoryPressure
+        expr: kube_node_status_condition{condition="MemoryPressure", status="true"} == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GKE node {{ $labels.node }} memory pressure"
+
+  # ArgoCD Sync Alerts
+  - name: argocd.sync
+    rules:
+      - alert: ArgoCDAppOutOfSync
+        expr: argocd_app_info{sync_status="OutOfSync"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "ArgoCD app {{ $labels.name }} is OutOfSync"
+          description: "App {{ $labels.name }} has been out of sync for > 10 minutes"
+
+      - alert: ArgoCDAppDegraded
+        expr: argocd_app_info{health_status="Degraded"} == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "ArgoCD app {{ $labels.name }} is Degraded"

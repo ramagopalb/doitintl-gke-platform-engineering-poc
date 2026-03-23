@@ -1,0 +1,83 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: app-of-apps
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/ramagopalb/doitintl-gke-platform-engineering-poc
+    targetRevision: HEAD
+    path: gitops/argocd/applicationsets
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+---
+# ApplicationSet: deploy all platform services across environments
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: platform-services
+  namespace: argocd
+spec:
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - environment: dev
+                  cluster: https://kubernetes.default.svc
+                  namespace: platform-dev
+                - environment: staging
+                  cluster: https://staging-cluster.example.com
+                  namespace: platform-staging
+                - environment: prod
+                  cluster: https://prod-cluster.example.com
+                  namespace: platform-prod
+          - list:
+              elements:
+                - service: monitoring
+                - service: networking
+                - service: secrets
+  template:
+    metadata:
+      name: "{{service}}-{{environment}}"
+      annotations:
+        argocd.argoproj.io/sync-wave: "0"
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/ramagopalb/doitintl-gke-platform-engineering-poc
+        targetRevision: HEAD
+        path: "kubernetes/{{service}}"
+        helm:
+          valueFiles:
+            - "values/{{environment}}.yaml"
+      destination:
+        server: "{{cluster}}"
+        namespace: "{{namespace}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+          allowEmpty: false
+        syncOptions:
+          - CreateNamespace=true
+        retry:
+          limit: 3
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m

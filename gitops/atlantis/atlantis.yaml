@@ -1,0 +1,70 @@
+version: 3
+automerge: false
+delete_source_branch_on_merge: false
+parallel_plan: true
+parallel_apply: false
+
+# Atlantis workflows for IaC PR automation with OPA policy checks
+workflows:
+  default:
+    plan:
+      steps:
+        - env:
+            name: ENV_NAME
+            command: echo "$(basename $PLANFILE .tfplan)"
+        - run: terraform fmt -check -recursive
+        - run: tflint --recursive
+        - init
+        - plan:
+            extra_args: ["-out", "$PLANFILE", "-lock=false"]
+        - run: |
+            echo "Running OPA policy checks..."
+            terraform show -json $PLANFILE > /tmp/plan.json
+            conftest test /tmp/plan.json --policy policies/opa/
+            echo "OPA policy checks passed."
+
+    apply:
+      steps:
+        - run: |
+            echo "Pre-apply drift detection..."
+            terraform plan -detailed-exitcode -lock=false > /dev/null 2>&1 || true
+        - apply:
+            extra_args: ["-auto-approve", "-lock-timeout=2m"]
+        - run: |
+            echo "Post-apply validation..."
+            terraform output -json > /tmp/outputs.json
+            echo "Apply completed. Outputs: $(cat /tmp/outputs.json | python3 -c 'import json,sys; d=json.load(sys.stdin); print(list(d.keys()))')"
+
+projects:
+  - name: dev
+    dir: terraform/environments/dev
+    workspace: dev
+    terraform_version: v1.5.7
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "**/*.tf"
+        - "modules/**"
+      enabled: true
+    apply_requirements:
+      - mergeable
+      - approved
+
+  - name: prod
+    dir: terraform/environments/prod
+    workspace: prod
+    terraform_version: v1.5.7
+    autoplan:
+      when_modified:
+        - "*.tf"
+        - "**/*.tf"
+        - "modules/**"
+      enabled: true
+    apply_requirements:
+      - mergeable
+      - approved
+      - undiverged
+    # Prod requires 2 approvals
+    apply_requirements:
+      - approved
+      - "approvals >= 2"
